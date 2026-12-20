@@ -1,47 +1,59 @@
 
-name: Build Rollux APK
+name: Build and Release Rollux
 
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    tags:
+      - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar proyecto
+      - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Preparar Java
+      - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Preparar Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
 
-      - name: Preparar Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Instalar componentes Android
+      - name: Install Android components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Compilar Rollux
-        run: gradle --no-daemon assembleDebug
-        working-directory: ./Rollux-visual-prototype
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rollux-release.jks"
 
-      - name: Guardar APK
-        uses: actions/upload-artifact@v4
+      - name: Build signed APK
+        working-directory: ./Rollux-visual-prototype
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/rollux-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: Rollux-APK
-          path: Rollux-visual-prototype/app/build/outputs/apk/debug/app-debug.apk
+          name: Rollux ${{ github.ref_name }}
+          generate_release_notes: true
+          files: Rollux-visual-prototype/app/build/outputs/apk/release/app-release.apk
