@@ -88,8 +88,8 @@ class DiceView(context: Context) : View(context) {
         6 -> floatArrayOf(0f, PI.toFloat(), 0f)
         2 -> floatArrayOf(0f, -PI.toFloat() / 2f, 0f)
         5 -> floatArrayOf(0f, PI.toFloat() / 2f, 0f)
-        3 -> floatArrayOf(-PI.toFloat() / 2f, 0f, 0f)
-        else -> floatArrayOf(PI.toFloat() / 2f, 0f, 0f)
+        3 -> floatArrayOf(PI.toFloat() / 2f, 0f, 0f)
+        else -> floatArrayOf(-PI.toFloat() / 2f, 0f, 0f)
     }
 
     override fun onDraw(canvas: Canvas) {
