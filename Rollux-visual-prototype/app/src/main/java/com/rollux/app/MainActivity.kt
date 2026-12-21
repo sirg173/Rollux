@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.security.SecureRandom
 
+// Rollux 0.2.0 candidate: multi-dice interface.
 class MainActivity : Activity() {
     // Android's OS-backed secure entropy source; deliberately not seeded from the clock.
     private val rng = SecureRandom()
