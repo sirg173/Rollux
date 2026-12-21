@@ -2,6 +2,11 @@ name: Build and Release Rollux
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - 'rollux-0.2.0-clean'
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
