@@ -4,27 +4,34 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import kotlin.math.*
 import java.security.SecureRandom
 
-/** Canvas-only ivory D6 renderer. No bitmap assets or third-party libraries. */
+/**
+ * Native Canvas dice renderer.
+ * Each die has an independent flight arc, lateral drift, tumble and damped landing.
+ * No bitmap assets, network access or third-party graphics libraries.
+ */
 class DiceView(context: Context) : View(context) {
     private data class V(val x: Float, val y: Float, val z: Float)
     private data class Face(val vertices: List<V>, val normal: V, val pips: Int)
     private data class Die(
         var ax: Float = -0.42f, var ay: Float = 0.58f, var az: Float = -0.16f,
-        var result: Int = 1, var offsetX: Float = 0f, var offsetY: Float = 0f,
-        var size: Float = 0f
+        var result: Int = 1,
+        var travelX: Float = 0f, var elevation: Float = 0f,
+        var phase: Float = 0f, var size: Float = 0f
     )
 
     private val random = SecureRandom()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
     private val facePath = Path()
-    private val ivory = Color.rgb(239, 232, 216)
-    private val pip = Color.rgb(49, 47, 43)
+    private val ivory = Color.rgb(242, 235, 220)
+    private val pipDark = Color.rgb(43, 40, 35)
+    private val edge = Color.rgb(117, 106, 88)
     private var dice = mutableListOf(Die())
     private var activeAnimator: ValueAnimator? = null
+    private var motionProgress = 0f
 
     private val faces = listOf(
         Face(listOf(V(-1f,-1f,1f),V(1f,-1f,1f),V(1f,1f,1f),V(-1f,1f,1f)),V(0f,0f,1f),1),
@@ -37,8 +44,11 @@ class DiceView(context: Context) : View(context) {
 
     fun setDiceCount(count: Int) {
         activeAnimator?.cancel()
-        dice = MutableList(count.coerceIn(1, 5)) { Die() }
-        requestLayout()
+        activeAnimator = null
+        motionProgress = 0f
+        dice = MutableList(count.coerceIn(1, 5)) {
+            Die(phase = random.nextFloat() * (2f * PI.toFloat()))
+        }
         invalidate()
     }
 
@@ -46,6 +56,7 @@ class DiceView(context: Context) : View(context) {
         if (activeAnimator?.isRunning == true) return
         val values = results.take(dice.size).map { it.coerceIn(1, 6) }
         if (values.size != dice.size) return
+
         val starts = dice.map { floatArrayOf(it.ax, it.ay, it.az) }
         val ends = values.map { finalAngles(it) }
         val turns = dice.map {
@@ -55,25 +66,46 @@ class DiceView(context: Context) : View(context) {
                 (2 + random.nextInt(3)) * 2f * PI.toFloat()
             )
         }
-        val duration = 2700L + random.nextInt(701)
+        val duration = 2850L + random.nextInt(651)
+        motionProgress = 0f
+
         activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             this.duration = duration
-            interpolator = DecelerateInterpolator(1.0f)
+            interpolator = LinearInterpolator()
             addUpdateListener { animator ->
                 val t = animator.animatedValue as Float
-                val eased = 1f - (1f - t).pow(3f)
+                motionProgress = t
                 dice.forEachIndexed { index, die ->
-                    val wobble = sin(t * PI * 7.0).toFloat() * (1f - t) * 0.10f
-                    die.ax = starts[index][0] + (ends[index][0] + turns[index][0] - starts[index][0]) * eased + wobble
-                    die.ay = starts[index][1] + (ends[index][1] + turns[index][1] - starts[index][1]) * eased - wobble * .7f
-                    die.az = starts[index][2] + (ends[index][2] + turns[index][2] - starts[index][2]) * eased
+                    // A quick launch, several diminishing hops, then a soft settle.
+                    val launch = sin((t * 2.65f + die.phase * .10f) * PI.toFloat()).absoluteValue
+                    val bounceEnvelope = (1f - t).pow(1.18f)
+                    val height = dp(34f + (index % 3) * 5f)
+                    die.elevation = launch * bounceEnvelope * height
+                    die.travelX = sin(t * PI.toFloat() * 1.65f + die.phase) *
+                        dp(13f) * sin(PI.toFloat() * t) * (1f - .18f * t)
+
+                    // Ease the spin while preserving whole revolutions at the landing pose.
+                    val spin = 1f - (1f - t).pow(2.35f)
+                    val settle = sin(t * PI.toFloat() * 9f + die.phase) *
+                        (1f - t).pow(2.2f) * .075f
+                    die.ax = starts[index][0] +
+                        (ends[index][0] - starts[index][0] + turns[index][0]) * spin + settle
+                    die.ay = starts[index][1] +
+                        (ends[index][1] - starts[index][1] + turns[index][1]) * spin - settle * .7f
+                    die.az = starts[index][2] +
+                        (ends[index][2] - starts[index][2] + turns[index][2]) * spin + settle * .45f
                 }
                 invalidate()
                 if (t >= 1f) {
                     dice.forEachIndexed { index, die ->
-                        die.ax = ends[index][0]; die.ay = ends[index][1]; die.az = ends[index][2]
+                        die.ax = ends[index][0]
+                        die.ay = ends[index][1]
+                        die.az = ends[index][2]
                         die.result = values[index]
+                        die.travelX = 0f
+                        die.elevation = 0f
                     }
+                    motionProgress = 1f
                     activeAnimator = null
                     invalidate()
                     onDone(values)
@@ -94,6 +126,7 @@ class DiceView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (dice.isEmpty() || width == 0 || height == 0) return
         val count = dice.size
         val columns = if (count <= 2) count else 2
         val rows = (count + columns - 1) / columns
@@ -107,21 +140,30 @@ class DiceView(context: Context) : View(context) {
             val row = index / columns
             val cx = cellW * (col + .5f)
             val cy = cellH * (row + .5f)
-            die.offsetX = cx
-            die.offsetY = cy
             die.size = scale
-            drawDie(canvas, die, cx, cy, scale)
+            drawGroundShadow(canvas, cx + die.travelX, cy, scale, die.elevation)
+            drawDie(canvas, die, cx + die.travelX, cy - die.elevation, scale)
         }
     }
 
-    private fun drawDie(c: Canvas, die: Die, cx: Float, cy: Float, s: Float) {
+    private fun drawGroundShadow(c: Canvas, cx: Float, cy: Float, s: Float, elevation: Float) {
+        val lift = (elevation / dp(42f)).coerceIn(0f, 1f)
+        val shadowScale = 1f + lift * .42f
+        val alpha = (92f - lift * 55f).toInt().coerceIn(18, 92)
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(cx, cy + s * .55f, s * 1.35f,
-            intArrayOf(0x447F7567, 0x167F7567, 0x00000000),
-            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
-        c.drawOval(cx - s * 1.05f, cy + s * .66f, cx + s * 1.05f, cy + s * 1.02f, paint)
+        paint.shader = RadialGradient(
+            cx, cy + s * .55f, s * 1.2f * shadowScale,
+            intArrayOf((alpha shl 24) or 0x006D6253, 0x1C6D6253, 0x00000000),
+            floatArrayOf(0f, .58f, 1f), Shader.TileMode.CLAMP
+        )
+        c.drawOval(
+            cx - s * .92f * shadowScale, cy + s * .62f,
+            cx + s * .92f * shadowScale, cy + s * .98f + lift * s * .12f, paint
+        )
         paint.shader = null
+    }
 
+    private fun drawDie(c: Canvas, die: Die, cx: Float, cy: Float, s: Float) {
         val visible = faces.map { face ->
             val rotatedNormal = rotate(face.normal, die)
             Triple(face, face.vertices.map { project(rotate(it, die), cx, cy, s) }, rotatedNormal.z)
@@ -129,21 +171,26 @@ class DiceView(context: Context) : View(context) {
 
         visible.forEach { (face, points, depth) ->
             if (depth < -.08f) return@forEach
-            roundedQuad(facePath, points, s * .095f)
-            val light = (.72f + depth * .18f).coerceIn(.48f, .96f)
-            val base = mix(ivory, Color.rgb(158, 148, 131), 1f - light)
+            roundedQuad(facePath, points, s * .105f)
+            val light = (.66f + depth * .22f).coerceIn(.43f, .98f)
+            val base = mix(ivory, Color.rgb(151, 139, 119), 1f - light)
             paint.style = Paint.Style.FILL
             paint.shader = LinearGradient(
-                points.minOf { it.x }, points.minOf { it.y },
-                points.maxOf { it.x }, points.maxOf { it.y },
-                mix(base, Color.WHITE, .24f), mix(base, Color.rgb(139, 128, 111), .22f),
+                points.minOf { it.x } - s * .3f, points.minOf { it.y } - s * .3f,
+                points.maxOf { it.x } + s * .3f, points.maxOf { it.y } + s * .3f,
+                mix(base, Color.WHITE, .30f), mix(base, Color.rgb(126, 112, 91), .28f),
                 Shader.TileMode.CLAMP
             )
             c.drawPath(facePath, paint)
             paint.shader = null
+
+            // Crisp dark bevel and a fine inner highlight make the cube read as a solid object.
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.2f)
-            paint.color = 0x88766D60.toInt()
+            paint.strokeWidth = dp(1.35f)
+            paint.color = 0xAA746A59.toInt()
+            c.drawPath(facePath, paint)
+            paint.strokeWidth = dp(.65f)
+            paint.color = 0x88FFFFFF.toInt()
             c.drawPath(facePath, paint)
             paint.style = Paint.Style.FILL
             drawPips(c, points, face.pips, s)
@@ -151,8 +198,6 @@ class DiceView(context: Context) : View(context) {
     }
 
     private fun roundedQuad(path: Path, q: List<PointF>, radius: Float) {
-        fun mid(a: PointF, b: PointF) = PointF((a.x + b.x) * .5f, (a.y + b.y) * .5f)
-        path.reset()
         val starts = q.indices.map { i ->
             val prev = q[(i + 3) % 4]; val cur = q[i]
             val dx = prev.x - cur.x; val dy = prev.y - cur.y
@@ -165,6 +210,7 @@ class DiceView(context: Context) : View(context) {
             val length = hypot(dx, dy).coerceAtLeast(1f)
             PointF(cur.x + dx / length * radius, cur.y + dy / length * radius)
         }
+        path.reset()
         path.moveTo((ends[0].x + starts[1].x) * .5f, (ends[0].y + starts[1].y) * .5f)
         for (i in 1..4) {
             val k = i % 4
@@ -191,23 +237,21 @@ class DiceView(context: Context) : View(context) {
             val y2 = q[3].y + (q[2].y - q[3].y) * u
             return PointF(x1 + (x2 - x1) * v, y1 + (y2 - y1) * v)
         }
-        val radius = size * .095f
+        val radius = size * .092f
         coords.forEach { (u, v) ->
             val pt = point(u, v)
-            // Soft offset shadow gives each pip a recessed, engraved appearance.
-            paint.shader = RadialGradient(pt.x - radius * .22f, pt.y - radius * .28f, radius * 1.55f,
-                intArrayOf(0xFF25231F.toInt(), 0xFF37332D.toInt(), 0xFF655D51.toInt()),
-                floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP)
-            c.drawCircle(pt.x + radius * .08f, pt.y + radius * .10f, radius * 1.13f, paint)
+            // Slightly recessed pips with a warm rim and tiny specular catchlight.
+            paint.shader = RadialGradient(
+                pt.x - radius * .22f, pt.y - radius * .28f, radius * 1.55f,
+                intArrayOf(0xFF211F1B.toInt(), 0xFF39342C.toInt(), 0xFF746A59.toInt()),
+                floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP
+            )
+            c.drawCircle(pt.x + radius * .08f, pt.y + radius * .10f, radius * 1.12f, paint)
             paint.shader = null
-            paint.color = 0x99FFFFFF.toInt()
-            c.drawCircle(pt.x - radius * .20f, pt.y - radius * .22f, radius * .94f, paint)
-            paint.shader = RadialGradient(pt.x - radius * .25f, pt.y - radius * .30f, radius * 1.2f,
-                intArrayOf(0xFF25231F.toInt(), 0xFF39352F.toInt(), 0xFF4A443A.toInt()),
-                floatArrayOf(0f, .68f, 1f), Shader.TileMode.CLAMP)
-            c.drawCircle(pt.x, pt.y, radius * .82f, paint)
-            paint.shader = null
+            paint.color = 0x77FFFFFF
+            c.drawCircle(pt.x - radius * .27f, pt.y - radius * .30f, radius * .23f, paint)
         }
+        paint.shader = null
     }
 
     private fun rotate(v: V, die: Die): V {
