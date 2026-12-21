@@ -61,7 +61,7 @@ class DiceView(context: Context) : View(context) {
             interpolator = DecelerateInterpolator(1.0f)
             addUpdateListener { animator ->
                 val t = animator.animatedValue as Float
-                val eased = 1f - (1f - t).pow(3)
+                val eased = 1f - (1f - t).pow(3f)
                 dice.forEachIndexed { index, die ->
                     val wobble = sin(t * PI * 7.0).toFloat() * (1f - t) * 0.10f
                     die.ax = starts[index][0] + (ends[index][0] + turns[index][0] - starts[index][0]) * eased + wobble
@@ -88,8 +88,8 @@ class DiceView(context: Context) : View(context) {
         6 -> floatArrayOf(0f, PI.toFloat(), 0f)
         2 -> floatArrayOf(0f, -PI.toFloat() / 2f, 0f)
         5 -> floatArrayOf(0f, PI.toFloat() / 2f, 0f)
-        3 -> floatArrayOf(PI.toFloat() / 2f, 0f, 0f)
-        else -> floatArrayOf(-PI.toFloat() / 2f, 0f, 0f)
+        3 -> floatArrayOf(-PI.toFloat() / 2f, 0f, 0f)
+        else -> floatArrayOf(PI.toFloat() / 2f, 0f, 0f)
     }
 
     override fun onDraw(canvas: Canvas) {
