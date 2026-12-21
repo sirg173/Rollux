@@ -10,9 +10,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.security.SecureRandom
 
-// Rollux 0.2.0 candidate: multi-dice interface.
+// Rollux 0.3.0: opaque, edge-to-edge-safe visual refresh.
 class MainActivity : Activity() {
-    // Android's OS-backed secure entropy source; deliberately not seeded from the clock.
     private val rng = SecureRandom()
     private lateinit var dice: DiceView
     private lateinit var result: TextView
@@ -21,44 +20,72 @@ class MainActivity : Activity() {
     private lateinit var countButtons: List<TextView>
     private var diceCount = 1
 
+    private val backgroundColor = Color.rgb(15, 17, 21)
+    private val panelColor = Color.rgb(25, 28, 34)
+    private val gold = Color.rgb(220, 190, 137)
+    private val ivory = Color.rgb(244, 239, 228)
+    private val muted = Color.rgb(145, 149, 158)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(10, 12, 17)
-        window.navigationBarColor = Color.rgb(10, 12, 17)
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
+        window.decorView.systemUiVisibility = 0
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(22), dp(20), dp(22), dp(16))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(23, 26, 34), Color.rgb(8, 10, 15))
-            )
+            setPadding(dp(22), dp(18), dp(22), dp(14))
+            setBackgroundColor(backgroundColor)
+        }
+        // Android 15 enforces edge-to-edge for target SDK 35. Keep the app
+        // opaque and inset the content so it never sits beneath system bars.
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            view.setPadding(dp(22), dp(18) + insets.systemWindowInsetTop,
+                dp(22), dp(14) + insets.systemWindowInsetBottom)
+            insets
         }
 
-        root.addView(label("R O L L U X", 14f, 0xFFD8BD8D.toInt(), true),
-            LinearLayout.LayoutParams(-1, dp(34)))
-        root.addView(label("THE ART OF THE ROLL", 10f, 0xFF89909D.toInt()),
-            LinearLayout.LayoutParams(-1, dp(24)))
+        val brand = label("ROLLUX", 17f, gold, true).apply { letterSpacing = .24f }
+        root.addView(brand, LinearLayout.LayoutParams(-1, dp(36)))
+        root.addView(label("THE ART OF THE ROLL", 10f, muted, true),
+            LinearLayout.LayoutParams(-1, dp(22)))
 
-        dice = DiceView(this)
-        root.addView(dice, LinearLayout.LayoutParams(-1, 0, 1f))
+        dice = DiceView(this).apply {
+            background = panel(panelColor, dp(24).toFloat(), 0xFF343943.toInt(), dp(1))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        root.addView(dice, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = dp(18)
+            bottomMargin = dp(18)
+        })
 
-        root.addView(label("TOTAL", 10f, 0xFF89909D.toInt()),
+        val resultPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = panel(panelColor, dp(22).toFloat(), 0xFF343943.toInt(), dp(1))
+            setPadding(dp(12), dp(12), dp(12), dp(10))
+        }
+        resultPanel.addView(label("TOTAL", 10f, muted, true),
             LinearLayout.LayoutParams(-1, dp(20)))
-        result = label("—", 48f, 0xFFF2EBDD.toInt())
-        root.addView(result, LinearLayout.LayoutParams(-1, dp(60)))
-        breakdown = label("ROLL THE DICE", 11f, 0xFFB4A88F.toInt())
-        root.addView(breakdown, LinearLayout.LayoutParams(-1, dp(26)))
+        result = label("—", 48f, ivory, true)
+        resultPanel.addView(result, LinearLayout.LayoutParams(-1, dp(58)))
+        breakdown = label("READY TO ROLL", 11f, gold)
+        resultPanel.addView(breakdown, LinearLayout.LayoutParams(-1, dp(24)))
+        root.addView(resultPanel, LinearLayout.LayoutParams(-1, dp(126)))
 
-        root.addView(label("NUMBER OF DICE", 10f, 0xFF89909D.toInt(), true),
-            LinearLayout.LayoutParams(-1, dp(28)))
+        root.addView(label("NUMBER OF DICE", 10f, muted, true),
+            LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(12) })
         val selector = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
         countButtons = (1..5).map { number ->
-            label(number.toString(), 14f, 0xFFF2EBDD.toInt(), true).apply {
+            label(number.toString(), 14f, ivory, true).apply {
                 background = selectorBackground(number == diceCount)
                 setOnClickListener {
                     if (rollButton.isEnabled) {
@@ -71,22 +98,20 @@ class MainActivity : Activity() {
                 }
             }
         }
-        countButtons.forEach { selector.addView(it, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+        countButtons.forEach { selector.addView(it, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
             marginStart = dp(4); marginEnd = dp(4)
         }) }
-        root.addView(selector, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(selector, LinearLayout.LayoutParams(-1, dp(50)))
 
-        rollButton = label("ROLL DICE", 13f, 0xFF17191D.toInt(), true).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(0xFFD8BD8D.toInt())
-            }
+        rollButton = label("ROLL DICE", 13f, Color.rgb(22, 23, 26), true).apply {
+            letterSpacing = .12f
+            background = panel(gold, dp(17).toFloat())
             setOnClickListener { roll() }
         }
         root.addView(rollButton, LinearLayout.LayoutParams(-1, dp(56)).apply {
             topMargin = dp(12)
         })
-        root.addView(label("NO ADS  ·  NO TRACKING  ·  OFFLINE", 9f, 0xFF68717F.toInt()),
+        root.addView(label("NO ADS   ·   NO TRACKING   ·   OFFLINE", 9f, muted),
             LinearLayout.LayoutParams(-1, dp(30)))
 
         setContentView(root)
@@ -98,12 +123,12 @@ class MainActivity : Activity() {
         if (!rollButton.isEnabled) return
         val values = List(diceCount) { rng.nextInt(6) + 1 }
         rollButton.isEnabled = false
-        rollButton.alpha = .58f
+        rollButton.alpha = .62f
         result.text = "…"
         breakdown.text = "ROLLING"
         dice.roll(values) { finalValues ->
             result.text = finalValues.sum().toString()
-            breakdown.text = finalValues.joinToString("   ·   ")
+            breakdown.text = finalValues.joinToString("     ·     ")
             rollButton.isEnabled = true
             rollButton.alpha = 1f
         }
@@ -111,18 +136,22 @@ class MainActivity : Activity() {
 
     private fun updateSelector() {
         countButtons.forEachIndexed { index, view ->
-            view.background = selectorBackground(index + 1 == diceCount)
-            view.setTextColor(if (index + 1 == diceCount) 0xFF17191D.toInt() else 0xFFE9E1D2.toInt())
+            val selected = index + 1 == diceCount
+            view.background = selectorBackground(selected)
+            view.setTextColor(if (selected) Color.rgb(22, 23, 26) else ivory)
         }
     }
 
-    private fun selectorBackground(selected: Boolean) = GradientDrawable().apply {
-        cornerRadius = dp(13).toFloat()
-        if (selected) setColor(0xFFD8BD8D.toInt()) else {
-            setColor(0xFF252A34.toInt())
-            setStroke(dp(1), 0xFF3B414D.toInt())
+    private fun selectorBackground(selected: Boolean) =
+        if (selected) panel(gold, dp(14).toFloat())
+        else panel(Color.rgb(34, 38, 46), dp(14).toFloat(), 0xFF454B57.toInt(), dp(1))
+
+    private fun panel(color: Int, radius: Float, stroke: Int? = null, strokeWidth: Int = 0) =
+        GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(color)
+            if (stroke != null) setStroke(strokeWidth, stroke)
         }
-    }
 
     private fun label(textValue: String, size: Float, color: Int, medium: Boolean = false) =
         TextView(this).apply {
@@ -131,10 +160,11 @@ class MainActivity : Activity() {
             setTextColor(color)
             gravity = Gravity.CENTER
             typeface = Typeface.create(
-                if (medium) "sans-serif-medium" else "sans-serif-light",
+                if (medium) "sans-serif-medium" else "sans-serif",
                 Typeface.NORMAL
             )
-            letterSpacing = if (size < 16) .12f else 0f
+            letterSpacing = if (size < 16) .08f else 0f
+            includeFontPadding = false
         }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

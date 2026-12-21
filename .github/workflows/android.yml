@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - 'rollux-0.2.0-clean'
+      - 'rollux-0.3.0-visual-refresh'
     tags:
       - 'v*'
 
