@@ -2,15 +2,12 @@ name: Build and Release Rollux
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - 'rollux-0.2.0-clean'
-    tags:
-      - 'v*'
   pull_request:
     branches:
       - main
   push:
+    branches:
+      - 'rollux-0.2.0-clean'
     tags:
       - 'v*'
 
@@ -61,8 +58,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle --no-daemon assembleRelease
 
-      - name: Build debug APK for pull requests
-        if: github.event_name == 'pull_request'
+      - name: Build debug APK for validation
+        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
         working-directory: ./Rollux-visual-prototype
         run: gradle --no-daemon assembleDebug
 
