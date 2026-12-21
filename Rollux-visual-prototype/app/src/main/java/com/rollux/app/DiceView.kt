@@ -165,32 +165,39 @@ class DiceView(context: Context) : View(context) {
 
     private fun drawDie(c: Canvas, die: Die, cx: Float, cy: Float, s: Float) {
         val visible = faces.map { face ->
-            val rotatedNormal = rotate(face.normal, die)
-            Triple(face, face.vertices.map { project(rotate(it, die), cx, cy, s) }, rotatedNormal.z)
-        }.sortedBy { it.third }
+            val normal = rotate(face.normal, die)
+            Triple(face, face.vertices.map { project(rotate(it, die), cx, cy, s) }, normal)
+        }.sortedBy { it.third.z }
 
-        visible.forEach { (face, points, depth) ->
-            if (depth < -.08f) return@forEach
+        // A fixed studio light gives every face a consistent, physical-looking response.
+        val lightX = -.42f
+        val lightY = -.58f
+        val lightZ = .70f
+        visible.forEach { (face, points, normal) ->
+            if (normal.z < -.08f) return@forEach
             roundedQuad(facePath, points, s * .105f)
-            val light = (.66f + depth * .22f).coerceIn(.43f, .98f)
-            val base = mix(ivory, Color.rgb(151, 139, 119), 1f - light)
+            val illumination = (normal.x * lightX + normal.y * lightY + normal.z * lightZ)
+                .coerceIn(-.65f, 1f)
+            val shade = (.68f + illumination * .22f).coerceIn(.48f, .94f)
+            val base = mix(Color.rgb(226, 218, 201), ivory, shade)
+            val highlight = mix(base, Color.rgb(255, 251, 239), .22f)
+            val lower = mix(base, Color.rgb(151, 137, 113), .24f)
             paint.style = Paint.Style.FILL
             paint.shader = LinearGradient(
-                points.minOf { it.x } - s * .3f, points.minOf { it.y } - s * .3f,
-                points.maxOf { it.x } + s * .3f, points.maxOf { it.y } + s * .3f,
-                mix(base, Color.WHITE, .30f), mix(base, Color.rgb(126, 112, 91), .28f),
-                Shader.TileMode.CLAMP
+                points.minOf { it.x } - s * .25f, points.minOf { it.y } - s * .30f,
+                points.maxOf { it.x } + s * .25f, points.maxOf { it.y } + s * .30f,
+                highlight, lower, Shader.TileMode.CLAMP
             )
             c.drawPath(facePath, paint)
             paint.shader = null
 
-            // Crisp dark bevel and a fine inner highlight make the cube read as a solid object.
+            // Fully opaque edge bevels: no translucent face overlays or glass-like sheen.
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.35f)
-            paint.color = 0xAA746A59.toInt()
+            paint.strokeWidth = dp(1.65f)
+            paint.color = Color.rgb(111, 99, 79)
             c.drawPath(facePath, paint)
-            paint.strokeWidth = dp(.65f)
-            paint.color = 0x88FFFFFF.toInt()
+            paint.strokeWidth = dp(.75f)
+            paint.color = Color.rgb(250, 244, 229)
             c.drawPath(facePath, paint)
             paint.style = Paint.Style.FILL
             drawPips(c, points, face.pips, s)
@@ -240,16 +247,37 @@ class DiceView(context: Context) : View(context) {
         val radius = size * .092f
         coords.forEach { (u, v) ->
             val pt = point(u, v)
-            // Slightly recessed pips with a warm rim and tiny specular catchlight.
+
+            // Recessed, ink-filled pip: a solid bevel, a dark inset and a restrained
+            // upper-left rim highlight. Every die surface pixel is fully opaque.
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(118, 105, 84)
+            c.drawCircle(pt.x, pt.y, radius * 1.13f, paint)
+
+            paint.color = Color.rgb(38, 34, 28)
+            c.drawCircle(pt.x + radius * .08f, pt.y + radius * .10f, radius * .99f, paint)
+
             paint.shader = RadialGradient(
-                pt.x - radius * .22f, pt.y - radius * .28f, radius * 1.55f,
-                intArrayOf(0xFF211F1B.toInt(), 0xFF39342C.toInt(), 0xFF746A59.toInt()),
+                pt.x - radius * .24f, pt.y - radius * .28f, radius * 1.18f,
+                intArrayOf(
+                    Color.rgb(20, 19, 17),
+                    Color.rgb(29, 27, 23),
+                    Color.rgb(49, 44, 36)
+                ),
                 floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP
             )
-            c.drawCircle(pt.x + radius * .08f, pt.y + radius * .10f, radius * 1.12f, paint)
+            c.drawCircle(pt.x + radius * .05f, pt.y + radius * .07f, radius * .86f, paint)
             paint.shader = null
-            paint.color = 0x77FFFFFF
-            c.drawCircle(pt.x - radius * .27f, pt.y - radius * .30f, radius * .23f, paint)
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = max(dp(.55f), radius * .075f)
+            paint.color = Color.rgb(174, 160, 136)
+            c.drawArc(
+                pt.x - radius * .91f, pt.y - radius * .91f,
+                pt.x + radius * .91f, pt.y + radius * .91f,
+                205f, 82f, false, paint
+            )
+            paint.style = Paint.Style.FILL
         }
         paint.shader = null
     }
