@@ -241,7 +241,7 @@ class DiceView(context: Context) : GLSurfaceView(context) {
                     val rings=8; val seg=28
                     for(r in 0 until rings) for(a in 0 until seg) {
                         val t0=r.toFloat()/rings; val t1=(r+1f)/rings
-                        val q0=a*2f*PI/seg; val q1=(a+1)*2f*PI/seg
+                        val q0=a*2f*PI.toFloat()/seg; val q1=(a+1)*2f*PI.toFloat()/seg
                         fun bowl(t:Float,q:Float):FloatArray {
                             val radial=t*radius
                             val depth=.075f*(1f-t*t)
@@ -262,7 +262,7 @@ class DiceView(context: Context) : GLSurfaceView(context) {
         private fun makeShadow():Mesh {
             val a=ArrayList<Float>(); val seg=48
             for(i in 0 until seg) {
-                val q0=i*2f*PI/seg; val q1=(i+1)*2f*PI/seg
+                val q0=i*2f*PI.toFloat()/seg; val q1=(i+1)*2f*PI.toFloat()/seg
                 fun p(q:Float)=floatArrayOf(cos(q)*1.12f,-1.18f,sin(q)*.34f,0f,1f,0f)
                 addTri(a,floatArrayOf(0f,-1.18f,0f,0f,1f,0f),p(q0),p(q1))
             }
