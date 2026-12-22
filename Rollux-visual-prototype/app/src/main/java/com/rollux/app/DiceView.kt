@@ -2,112 +2,70 @@ package com.rollux.app
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.*
-import android.view.View
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
 import android.view.animation.LinearInterpolator
-import kotlin.math.*
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import java.security.SecureRandom
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.*
 
-/**
- * Native Canvas dice renderer.
- * Each die has an independent flight arc, lateral drift, tumble and damped landing.
- * No bitmap assets, network access or third-party graphics libraries.
- */
-class DiceView(context: Context) : View(context) {
-    private data class V(val x: Float, val y: Float, val z: Float)
-    private data class Face(val vertices: List<V>, val normal: V, val pips: Int)
-    private data class Die(
-        var ax: Float = -0.42f, var ay: Float = 0.58f, var az: Float = -0.16f,
-        var result: Int = 1,
-        var travelX: Float = 0f, var elevation: Float = 0f,
-        var phase: Float = 0f, var size: Float = 0f
-    )
+/** Opaque, lit 3D dice rendered as actual geometry with concave pip bowls. */
+class DiceView(context: Context) : GLSurfaceView(context) {
+    private data class Die(var ax: Float = -24f, var ay: Float = 34f, var az: Float = -9f,
+        var x: Float = 0f, var lift: Float = 0f)
+    private val rng = SecureRandom()
+    private val dice = mutableListOf(Die())
+    private var animator: ValueAnimator? = null
+    private lateinit var renderer: DiceRenderer
 
-    private val random = SecureRandom()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private val facePath = Path()
-    private val ivory = Color.rgb(242, 235, 220)
-    private val pipDark = Color.rgb(43, 40, 35)
-    private val edge = Color.rgb(117, 106, 88)
-    private var dice = mutableListOf(Die())
-    private var activeAnimator: ValueAnimator? = null
-    private var motionProgress = 0f
-
-    private val faces = listOf(
-        Face(listOf(V(-1f,-1f,1f),V(1f,-1f,1f),V(1f,1f,1f),V(-1f,1f,1f)),V(0f,0f,1f),1),
-        Face(listOf(V(1f,-1f,-1f),V(-1f,-1f,-1f),V(-1f,1f,-1f),V(1f,1f,-1f)),V(0f,0f,-1f),6),
-        Face(listOf(V(1f,-1f,1f),V(1f,-1f,-1f),V(1f,1f,-1f),V(1f,1f,1f)),V(1f,0f,0f),2),
-        Face(listOf(V(-1f,-1f,-1f),V(-1f,-1f,1f),V(-1f,1f,1f),V(-1f,1f,-1f)),V(-1f,0f,0f),5),
-        Face(listOf(V(-1f,-1f,-1f),V(1f,-1f,-1f),V(1f,-1f,1f),V(-1f,-1f,1f)),V(0f,-1f,0f),3),
-        Face(listOf(V(-1f,1f,1f),V(1f,1f,1f),V(1f,1f,-1f),V(-1f,1f,-1f)),V(0f,1f,0f),4)
-    )
+    init {
+        setEGLContextClientVersion(2)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+        preserveEGLContextOnPause = true
+        renderer = DiceRenderer()
+        setRenderer(renderer)
+        renderMode = RENDERMODE_WHEN_DIRTY
+    }
 
     fun setDiceCount(count: Int) {
-        activeAnimator?.cancel()
-        activeAnimator = null
-        motionProgress = 0f
-        dice = MutableList(count.coerceIn(1, 5)) {
-            Die(phase = random.nextFloat() * (2f * PI.toFloat()))
-        }
-        invalidate()
+        animator?.cancel()
+        dice.clear()
+        repeat(count.coerceIn(1, 5)) { dice.add(Die(phaseAngle(), phaseAngle(), phaseAngle())) }
+        publish()
     }
 
     fun roll(results: List<Int>, onDone: (List<Int>) -> Unit) {
-        if (activeAnimator?.isRunning == true) return
+        if (animator?.isRunning == true) return
         val values = results.take(dice.size).map { it.coerceIn(1, 6) }
         if (values.size != dice.size) return
-
         val starts = dice.map { floatArrayOf(it.ax, it.ay, it.az) }
         val ends = values.map { finalAngles(it) }
-        val turns = dice.map {
-            floatArrayOf(
-                (3 + random.nextInt(3)) * 2f * PI.toFloat(),
-                (3 + random.nextInt(3)) * 2f * PI.toFloat(),
-                (2 + random.nextInt(3)) * 2f * PI.toFloat()
-            )
-        }
-        val duration = 2850L + random.nextInt(651)
-        motionProgress = 0f
-
-        activeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            this.duration = duration
+        val turns = dice.map { floatArrayOf(1440f + rng.nextInt(1080), 1440f + rng.nextInt(1080), 1080f + rng.nextInt(1080)) }
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 3200L
             interpolator = LinearInterpolator()
-            addUpdateListener { animator ->
-                val t = animator.animatedValue as Float
-                motionProgress = t
-                dice.forEachIndexed { index, die ->
-                    // A quick launch, several diminishing hops, then a soft settle.
-                    val launch = sin((t * 2.65f + die.phase * .10f) * PI.toFloat()).absoluteValue
-                    val bounceEnvelope = (1f - t).pow(1.18f)
-                    val height = dp(34f + (index % 3) * 5f)
-                    die.elevation = launch * bounceEnvelope * height
-                    die.travelX = sin(t * PI.toFloat() * 1.65f + die.phase) *
-                        dp(13f) * sin(PI.toFloat() * t) * (1f - .18f * t)
-
-                    // Ease the spin while preserving whole revolutions at the landing pose.
-                    val spin = 1f - (1f - t).pow(2.35f)
-                    val settle = sin(t * PI.toFloat() * 9f + die.phase) *
-                        (1f - t).pow(2.2f) * .075f
-                    die.ax = starts[index][0] +
-                        (ends[index][0] - starts[index][0] + turns[index][0]) * spin + settle
-                    die.ay = starts[index][1] +
-                        (ends[index][1] - starts[index][1] + turns[index][1]) * spin - settle * .7f
-                    die.az = starts[index][2] +
-                        (ends[index][2] - starts[index][2] + turns[index][2]) * spin + settle * .45f
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                dice.forEachIndexed { i, d ->
+                    val arc = sin(t * PI * 5.2 + i * .8).toFloat().absoluteValue * (1f-t).pow(1.25f)
+                    d.lift = arc * .62f
+                    d.x = sin(t * PI * 2.8 + i).toFloat() * .18f * sin(PI.toFloat()*t)
+                    val spin = 1f - (1f-t).pow(2.2f)
+                    d.ax = starts[i][0] + (ends[i][0]-starts[i][0]+turns[i][0])*spin
+                    d.ay = starts[i][1] + (ends[i][1]-starts[i][1]+turns[i][1])*spin
+                    d.az = starts[i][2] + (ends[i][2]-starts[i][2]+turns[i][2])*spin
                 }
-                invalidate()
+                publish()
                 if (t >= 1f) {
-                    dice.forEachIndexed { index, die ->
-                        die.ax = ends[index][0]
-                        die.ay = ends[index][1]
-                        die.az = ends[index][2]
-                        die.result = values[index]
-                        die.travelX = 0f
-                        die.elevation = 0f
-                    }
-                    motionProgress = 1f
-                    activeAnimator = null
-                    invalidate()
+                    dice.forEachIndexed { i,d -> d.ax=ends[i][0]; d.ay=ends[i][1]; d.az=ends[i][2]; d.lift=0f; d.x=0f }
+                    publish()
+                    animator = null
                     onDone(values)
                 }
             }
@@ -115,169 +73,223 @@ class DiceView(context: Context) : View(context) {
         }
     }
 
-    private fun finalAngles(value: Int): FloatArray = when (value) {
-        1 -> floatArrayOf(0f, 0f, 0f)
-        6 -> floatArrayOf(0f, PI.toFloat(), 0f)
-        2 -> floatArrayOf(0f, -PI.toFloat() / 2f, 0f)
-        5 -> floatArrayOf(0f, PI.toFloat() / 2f, 0f)
-        3 -> floatArrayOf(-PI.toFloat() / 2f, 0f, 0f)
-        else -> floatArrayOf(PI.toFloat() / 2f, 0f, 0f)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (dice.isEmpty() || width == 0 || height == 0) return
-        val count = dice.size
-        val columns = if (count <= 2) count else 2
-        val rows = (count + columns - 1) / columns
-        val cellW = width.toFloat() / columns
-        val cellH = height.toFloat() / rows
-        val unit = min(cellW * .34f, cellH * .34f).coerceAtLeast(dp(30f))
-        val scale = unit * .88f
-
-        dice.forEachIndexed { index, die ->
-            val col = index % columns
-            val row = index / columns
-            val cx = cellW * (col + .5f)
-            val cy = cellH * (row + .5f)
-            die.size = scale
-            drawGroundShadow(canvas, cx + die.travelX, cy, scale, die.elevation)
-            drawDie(canvas, die, cx + die.travelX, cy - die.elevation, scale)
+    private fun publish() {
+        if (::renderer.isInitialized) {
+            renderer.update(dice.map { floatArrayOf(it.ax,it.ay,it.az,it.x,it.lift) })
+            requestRender()
         }
     }
-
-    private fun drawGroundShadow(c: Canvas, cx: Float, cy: Float, s: Float, elevation: Float) {
-        val lift = (elevation / dp(42f)).coerceIn(0f, 1f)
-        val shadowScale = 1f + lift * .42f
-        val alpha = (92f - lift * 55f).toInt().coerceIn(18, 92)
-        paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(
-            cx, cy + s * .55f, s * 1.2f * shadowScale,
-            intArrayOf((alpha shl 24) or 0x006D6253, 0x1C6D6253, 0x00000000),
-            floatArrayOf(0f, .58f, 1f), Shader.TileMode.CLAMP
-        )
-        c.drawOval(
-            cx - s * .92f * shadowScale, cy + s * .62f,
-            cx + s * .92f * shadowScale, cy + s * .98f + lift * s * .12f, paint
-        )
-        paint.shader = null
+    private fun phaseAngle() = rng.nextFloat()*360f
+    private fun finalAngles(v:Int) = when(v) {
+        1 -> floatArrayOf(0f,0f,0f)
+        6 -> floatArrayOf(0f,180f,0f)
+        2 -> floatArrayOf(0f,-90f,0f)
+        5 -> floatArrayOf(0f,90f,0f)
+        3 -> floatArrayOf(-90f,0f,0f)
+        else -> floatArrayOf(90f,0f,0f)
     }
 
-    private fun drawDie(c: Canvas, die: Die, cx: Float, cy: Float, s: Float) {
-        val visible = faces.map { face ->
-            val rotatedNormal = rotate(face.normal, die)
-            Triple(face, face.vertices.map { project(rotate(it, die), cx, cy, s) }, rotatedNormal.z)
-        }.sortedBy { it.third }
+    override fun onPause() { animator?.pause(); super.onPause() }
+    override fun onResume() { super.onResume(); animator?.resume() }
 
-        visible.forEach { (face, points, depth) ->
-            if (depth < -.08f) return@forEach
-            roundedQuad(facePath, points, s * .105f)
-            val light = (.66f + depth * .22f).coerceIn(.43f, .98f)
-            val base = mix(ivory, Color.rgb(151, 139, 119), 1f - light)
-            paint.style = Paint.Style.FILL
-            paint.shader = LinearGradient(
-                points.minOf { it.x } - s * .3f, points.minOf { it.y } - s * .3f,
-                points.maxOf { it.x } + s * .3f, points.maxOf { it.y } + s * .3f,
-                mix(base, Color.WHITE, .30f), mix(base, Color.rgb(126, 112, 91), .28f),
-                Shader.TileMode.CLAMP
-            )
-            c.drawPath(facePath, paint)
-            paint.shader = null
-
-            // Crisp dark bevel and a fine inner highlight make the cube read as a solid object.
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.35f)
-            paint.color = 0xAA746A59.toInt()
-            c.drawPath(facePath, paint)
-            paint.strokeWidth = dp(.65f)
-            paint.color = 0x88FFFFFF.toInt()
-            c.drawPath(facePath, paint)
-            paint.style = Paint.Style.FILL
-            drawPips(c, points, face.pips, s)
-        }
+    private class Mesh(val data: FloatArray) {
+        val buffer: FloatBuffer = ByteBuffer.allocateDirect(data.size*4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(data); position(0) }
+        val count = data.size/6
     }
 
-    private fun roundedQuad(path: Path, q: List<PointF>, radius: Float) {
-        val starts = q.indices.map { i ->
-            val prev = q[(i + 3) % 4]; val cur = q[i]
-            val dx = prev.x - cur.x; val dy = prev.y - cur.y
-            val length = hypot(dx, dy).coerceAtLeast(1f)
-            PointF(cur.x + dx / length * radius, cur.y + dy / length * radius)
-        }
-        val ends = q.indices.map { i ->
-            val next = q[(i + 1) % 4]; val cur = q[i]
-            val dx = next.x - cur.x; val dy = next.y - cur.y
-            val length = hypot(dx, dy).coerceAtLeast(1f)
-            PointF(cur.x + dx / length * radius, cur.y + dy / length * radius)
-        }
-        path.reset()
-        path.moveTo((ends[0].x + starts[1].x) * .5f, (ends[0].y + starts[1].y) * .5f)
-        for (i in 1..4) {
-            val k = i % 4
-            path.quadTo(q[k].x, q[k].y,
-                (ends[k].x + starts[(k + 1) % 4].x) * .5f,
-                (ends[k].y + starts[(k + 1) % 4].y) * .5f)
-        }
-        path.close()
-    }
+    private class DiceRenderer : GLSurfaceView.Renderer {
+        @Volatile private var poses = listOf(floatArrayOf(-24f,34f,-9f,0f,0f))
+        private var program = 0
+        private var cube: Mesh? = null
+        private var pipMeshes = emptyList<Mesh>()
+        private var shadow: Mesh? = null
+        private var width=1; private var height=1
+        private var viewWidth=4.4f; private var viewHeight=5.0f
+        private val shadowModel=FloatArray(16)
+        private val projection=FloatArray(16); private val view=FloatArray(16)
+        private val model=FloatArray(16); private val vp=FloatArray(16); private val mvp=FloatArray(16)
+        private val normalMatrix=FloatArray(16)
+        private val vertexShader = """
+            uniform mat4 uMvp; uniform mat4 uModel;
+            attribute vec3 aPosition; attribute vec3 aNormal;
+            varying vec3 vNormal; varying vec3 vWorld;
+            void main(){ vec4 w=uModel*vec4(aPosition,1.0); vWorld=w.xyz;
+              vNormal=mat3(uModel)*aNormal; gl_Position=uMvp*vec4(aPosition,1.0); }
+        """
+        private val fragmentShader = """
+            precision mediump float; uniform vec3 uColor; uniform float uAmbient;
+            varying vec3 vNormal; varying vec3 vWorld;
+            void main(){ vec3 n=normalize(vNormal); vec3 l=normalize(vec3(-0.45,-0.65,0.82));
+              float d=max(dot(n,l),0.0); vec3 v=normalize(vec3(0.0,0.0,4.0)-vWorld);
+              vec3 h=normalize(l+v); float s=pow(max(dot(n,h),0.0),30.0)*0.20;
+              vec3 c=uColor*(uAmbient+0.58*d)+vec3(s);
+              gl_FragColor=vec4(c,1.0); }
+        """
 
-    private fun drawPips(c: Canvas, q: List<PointF>, number: Int, size: Float) {
-        val coords = when (number) {
-            1 -> listOf(.5f to .5f)
-            2 -> listOf(.28f to .28f, .72f to .72f)
-            3 -> listOf(.28f to .28f, .5f to .5f, .72f to .72f)
-            4 -> listOf(.28f to .28f, .72f to .28f, .28f to .72f, .72f to .72f)
-            5 -> listOf(.28f to .28f, .72f to .28f, .5f to .5f, .28f to .72f, .72f to .72f)
-            else -> listOf(.28f to .23f, .72f to .23f, .28f to .5f, .72f to .5f, .28f to .77f, .72f to .77f)
+        fun update(value: List<FloatArray>) { poses=value }
+        override fun onSurfaceCreated(gl:GL10?, config:EGLConfig?) {
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glClearColor(0.098f,0.11f,0.133f,1f)
+            program=link(vertexShader,fragmentShader)
+            cube=makeRoundedCube()
+            pipMeshes=makePips()
+            shadow=makeShadow()
         }
-        fun point(u: Float, v: Float): PointF {
-            val x1 = q[0].x + (q[1].x - q[0].x) * u
-            val y1 = q[0].y + (q[1].y - q[0].y) * u
-            val x2 = q[3].x + (q[2].x - q[3].x) * u
-            val y2 = q[3].y + (q[2].y - q[3].y) * u
-            return PointF(x1 + (x2 - x1) * v, y1 + (y2 - y1) * v)
+        override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int) {
+            width=w.coerceAtLeast(1); height=h.coerceAtLeast(1); GLES20.glViewport(0,0,width,height)
+            val aspect=width.toFloat()/height
+            viewWidth=max(4.4f,4.4f*aspect)
+            viewHeight=viewWidth/aspect
+            Matrix.orthoM(projection,0,-viewWidth/2f,viewWidth/2f,-viewHeight/2f,viewHeight/2f,1f,30f)
+            Matrix.setLookAtM(view,0,0f,0f,8.2f,0f,0f,0f,0f,1f,0f)
+            Matrix.multiplyMM(vp,0,projection,0,view,0)
         }
-        val radius = size * .092f
-        coords.forEach { (u, v) ->
-            val pt = point(u, v)
-            // Slightly recessed pips with a warm rim and tiny specular catchlight.
-            paint.shader = RadialGradient(
-                pt.x - radius * .22f, pt.y - radius * .28f, radius * 1.55f,
-                intArrayOf(0xFF211F1B.toInt(), 0xFF39342C.toInt(), 0xFF746A59.toInt()),
-                floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP
-            )
-            c.drawCircle(pt.x + radius * .08f, pt.y + radius * .10f, radius * 1.12f, paint)
-            paint.shader = null
-            paint.color = 0x77FFFFFF
-            c.drawCircle(pt.x - radius * .27f, pt.y - radius * .30f, radius * .23f, paint)
+        override fun onDrawFrame(gl:GL10?) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+            val snapshot=poses
+            val n=snapshot.size
+            val cols=if(n<=2)n else 2
+            val rows=(n+cols-1)/cols
+            val unitScale=minOf(.78f,(viewWidth-.35f)/(2f*cols),(viewHeight-.35f)/((rows-1)*1.85f+2f))
+            val ratio=unitScale/.78f
+            snapshot.forEachIndexed { i,p ->
+                val col=i%cols; val row=i/cols
+                val spacingX=if(cols==1)0f else 2.0f*ratio
+                val spacingY=if(rows==1)0f else 1.85f*ratio
+                val centerX=(col-(cols-1)/2f)*spacingX+p[3]*ratio
+                val centerY=((rows-1)/2f-row)*spacingY+p[4]*.55f*ratio
+                Matrix.setIdentityM(shadowModel,0)
+                Matrix.translateM(shadowModel,0,centerX,centerY-unitScale*1.10f,-.82f)
+                Matrix.scaleM(shadowModel,0,unitScale,unitScale,unitScale)
+                draw(shadow!!,shadowModel,floatArrayOf(.035f,.035f,.04f),.8f,false)
+                Matrix.setIdentityM(model,0)
+                Matrix.translateM(model,0,centerX,centerY,0f)
+                Matrix.rotateM(model,0,p[0],1f,0f,0f)
+                Matrix.rotateM(model,0,p[1],0f,1f,0f)
+                Matrix.rotateM(model,0,p[2],0f,0f,1f)
+                Matrix.scaleM(model,0,unitScale,unitScale,unitScale)
+                draw(cube!!,model,floatArrayOf(.91f,.875f,.80f),.48f,true)
+                pipMeshes.forEach { draw(it,model,floatArrayOf(.075f,.067f,.055f),.34f,true) }
+            }
         }
-        paint.shader = null
-    }
 
-    private fun rotate(v: V, die: Die): V {
-        val cx = cos(die.ax); val sx = sin(die.ax)
-        val cy = cos(die.ay); val sy = sin(die.ay)
-        val cz = cos(die.az); val sz = sin(die.az)
-        val y = v.y * cx - v.z * sx
-        val z = v.y * sx + v.z * cx
-        val x2 = v.x * cy + z * sy
-        val z2 = -v.x * sy + z * cy
-        return V(x2 * cz - y * sz, x2 * sz + y * cz, z2)
-    }
+        private fun draw(mesh:Mesh,transform:FloatArray,color:FloatArray,ambient:Float,depth:Boolean) {
+            Matrix.multiplyMM(mvp,0,vp,0,transform,0)
+            GLES20.glUseProgram(program)
+            val pos=GLES20.glGetAttribLocation(program,"aPosition")
+            val norm=GLES20.glGetAttribLocation(program,"aNormal")
+            val uMvp=GLES20.glGetUniformLocation(program,"uMvp")
+            val uModel=GLES20.glGetUniformLocation(program,"uModel")
+            GLES20.glUniformMatrix4fv(uMvp,1,false,mvp,0)
+            GLES20.glUniformMatrix4fv(uModel,1,false,transform,0)
+            GLES20.glUniform3fv(GLES20.glGetUniformLocation(program,"uColor"),1,color,0)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program,"uAmbient"),ambient)
+            mesh.buffer.position(0); GLES20.glEnableVertexAttribArray(pos)
+            GLES20.glVertexAttribPointer(pos,3,GLES20.GL_FLOAT,false,24,mesh.buffer)
+            mesh.buffer.position(3); GLES20.glEnableVertexAttribArray(norm)
+            GLES20.glVertexAttribPointer(norm,3,GLES20.GL_FLOAT,false,24,mesh.buffer)
+            if(!depth) GLES20.glDepthMask(false)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,mesh.count)
+            if(!depth) GLES20.glDepthMask(true)
+            GLES20.glDisableVertexAttribArray(pos); GLES20.glDisableVertexAttribArray(norm)
+        }
 
-    private fun project(v: V, cx: Float, cy: Float, s: Float): PointF {
-        val factor = 5.2f / (5.2f - v.z)
-        return PointF(cx + v.x * s * factor, cy + v.y * s * factor)
-    }
+        private fun makeRoundedCube():Mesh {
+            val out=ArrayList<Float>()
+            val faces=listOf(
+                Face(floatArrayOf(0f,0f,1f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,1f,0f),1),
+                Face(floatArrayOf(0f,0f,-1f),floatArrayOf(-1f,0f,0f),floatArrayOf(0f,1f,0f),6),
+                Face(floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,-1f),floatArrayOf(0f,1f,0f),2),
+                Face(floatArrayOf(-1f,0f,0f),floatArrayOf(0f,0f,1f),floatArrayOf(0f,1f,0f),5),
+                Face(floatArrayOf(0f,1f,0f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,-1f),4),
+                Face(floatArrayOf(0f,-1f,0f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,1f),3))
+            val steps=18
+            faces.forEach { f ->
+                fun vertex(u:Float,v:Float):FloatArray {
+                    val raw=floatArrayOf(f.n[0]+u*f.u[0]+v*f.v[0],f.n[1]+u*f.u[1]+v*f.v[1],f.n[2]+u*f.u[2]+v*f.v[2])
+                    val inner=raw.map { it.coerceIn(-.79f,.79f) }
+                    val delta=FloatArray(3){raw[it]-inner[it]}
+                    val len=sqrt(delta.sumOf{(it*it).toDouble()}).toFloat().coerceAtLeast(.0001f)
+                    val normal=FloatArray(3){delta[it]/len}
+                    return FloatArray(6){k->if(k<3) inner[k]+normal[k]*.21f else normal[k-3]}
+                }
+                val grid=Array(steps+1){y->Array(steps+1){x->vertex(-1f+2f*x/steps,-1f+2f*y/steps)}}
+                for(y in 0 until steps) for(x in 0 until steps) {
+                    addTri(out,grid[y][x],grid[y][x+1],grid[y+1][x+1]); addTri(out,grid[y][x],grid[y+1][x+1],grid[y+1][x])
+                }
+            }
+            return Mesh(out.toFloatArray())
+        }
+        private data class Face(val n:FloatArray,val u:FloatArray,val v:FloatArray,val value:Int)
 
-    private fun mix(a: Int, b: Int, t: Float): Int {
-        val f = t.coerceIn(0f, 1f)
-        return Color.rgb(
-            (Color.red(a) + (Color.red(b) - Color.red(a)) * f).toInt(),
-            (Color.green(a) + (Color.green(b) - Color.green(a)) * f).toInt(),
-            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f).toInt()
-        )
+        private fun makePips():List<Mesh> {
+            val out=ArrayList<Float>()
+            val faces=listOf(
+                Face(floatArrayOf(0f,0f,1f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,1f,0f),1),
+                Face(floatArrayOf(0f,0f,-1f),floatArrayOf(-1f,0f,0f),floatArrayOf(0f,1f,0f),6),
+                Face(floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,-1f),floatArrayOf(0f,1f,0f),2),
+                Face(floatArrayOf(-1f,0f,0f),floatArrayOf(0f,0f,1f),floatArrayOf(0f,1f,0f),5),
+                Face(floatArrayOf(0f,1f,0f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,-1f),4),
+                Face(floatArrayOf(0f,-1f,0f),floatArrayOf(1f,0f,0f),floatArrayOf(0f,0f,1f),3))
+            faces.forEach { f ->
+                val coords=when(f.value) {
+                    1->listOf(0f to 0f)
+                    2->listOf(-.48f to -.48f,.48f to .48f)
+                    3->listOf(-.48f to -.48f,0f to 0f,.48f to .48f)
+                    4->listOf(-.48f to -.48f,.48f to -.48f,-.48f to .48f,.48f to .48f)
+                    5->listOf(-.48f to -.48f,.48f to -.48f,0f to 0f,-.48f to .48f,.48f to .48f)
+                    else->listOf(-.48f to -.55f,.48f to -.55f,-.48f to 0f,.48f to 0f,-.48f to .55f,.48f to .55f)
+                }
+                coords.forEach { (u,v) ->
+                    val center=1.005f
+                    val radius=.205f
+                    val rings=8; val seg=28
+                    for(r in 0 until rings) for(a in 0 until seg) {
+                        val t0=r.toFloat()/rings; val t1=(r+1f)/rings
+                        val q0=a*2f*PI.toFloat()/seg; val q1=(a+1)*2f*PI.toFloat()/seg
+                        fun bowl(t:Float,q:Float):FloatArray {
+                            val radial=t*radius
+                            val depth=.075f*(1f-t*t)
+                            val du=radial*cos(q).toFloat(); val dv=radial*sin(q).toFloat()
+                            val p=FloatArray(3){k->f.n[k]*(center-depth)+f.u[k]*(u+du)+f.v[k]*(v+dv)}
+                            val slope=.11f*t/radius
+                            val normal=FloatArray(3){k->f.n[k]+f.u[k]*slope*cos(q).toFloat()+f.v[k]*slope*sin(q).toFloat()}
+                            val len=sqrt(normal.sumOf{(it*it).toDouble()}).toFloat()
+                            return FloatArray(6){k->if(k<3)p[k] else normal[k-3]/len}
+                        }
+                        addTri(out,bowl(t0,q0),bowl(t1,q0),bowl(t1,q1))
+                        addTri(out,bowl(t0,q0),bowl(t1,q1),bowl(t0,q1))
+                    }
+                }
+            }
+            return listOf(Mesh(out.toFloatArray()))
+        }
+        private fun makeShadow():Mesh {
+            val a=ArrayList<Float>(); val seg=48
+            for(i in 0 until seg) {
+                val q0=i*2f*PI.toFloat()/seg; val q1=(i+1)*2f*PI.toFloat()/seg
+                fun p(q:Float)=floatArrayOf(cos(q)*1.12f,sin(q)*.34f,0f,0f,0f,1f)
+                addTri(a,floatArrayOf(0f,0f,0f,0f,0f,1f),p(q0),p(q1))
+            }
+            return Mesh(a.toFloatArray())
+        }
+        private fun addTri(out:MutableList<Float>,a:FloatArray,b:FloatArray,c:FloatArray) {
+            listOf(a,b,c).forEach { v->v.forEach { out.add(it) } }
+        }
+        private fun compile(type:Int,src:String):Int {
+            val s=GLES20.glCreateShader(type); GLES20.glShaderSource(s,src); GLES20.glCompileShader(s)
+            val ok=IntArray(1); GLES20.glGetShaderiv(s,GLES20.GL_COMPILE_STATUS,ok,0)
+            if(ok[0]==0) throw IllegalStateException(GLES20.glGetShaderInfoLog(s))
+            return s
+        }
+        private fun link(v:String,f:String):Int {
+            val p=GLES20.glCreateProgram(); GLES20.glAttachShader(p,compile(GLES20.GL_VERTEX_SHADER,v))
+            GLES20.glAttachShader(p,compile(GLES20.GL_FRAGMENT_SHADER,f)); GLES20.glLinkProgram(p)
+            val ok=IntArray(1); GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0)
+            if(ok[0]==0) throw IllegalStateException(GLES20.glGetProgramInfoLog(p))
+            return p
+        }
     }
-
-    private fun dp(value: Float) = value * resources.displayMetrics.density
 }
