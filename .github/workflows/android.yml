@@ -43,14 +43,14 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Restore signing key
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'pull_request'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rollux-release.jks"
 
       - name: Build signed release APK
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'pull_request'
         working-directory: ./Rollux-visual-prototype
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/rollux-release.jks
@@ -58,6 +58,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle --no-daemon assembleRelease
+
+      - name: Upload signed validation APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollux-signed-validation-${{ github.sha }}
+          path: Rollux-visual-prototype/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build debug APK for validation
         if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/')
