@@ -140,8 +140,8 @@ class DiceView(context: Context) : GLSurfaceView(context) {
         override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int) {
             width=w.coerceAtLeast(1); height=h.coerceAtLeast(1); GLES20.glViewport(0,0,width,height)
             val aspect=width.toFloat()/height
-            val viewWidth=max(4.4f,4.4f*aspect)
-            val viewHeight=viewWidth/aspect
+            viewWidth=max(4.4f,4.4f*aspect)
+            viewHeight=viewWidth/aspect
             Matrix.orthoM(projection,0,-viewWidth/2f,viewWidth/2f,-viewHeight/2f,viewHeight/2f,1f,30f)
             Matrix.setLookAtM(view,0,0f,0f,8.2f,0f,0f,0f,0f,1f,0f)
             Matrix.multiplyMM(vp,0,projection,0,view,0)
@@ -152,19 +152,24 @@ class DiceView(context: Context) : GLSurfaceView(context) {
             val n=snapshot.size
             val cols=if(n<=2)n else 2
             val rows=(n+cols-1)/cols
+            val unitScale=minOf(.78f,(viewWidth-.35f)/(2f*cols),(viewHeight-.35f)/((rows-1)*1.85f+2f))
+            val ratio=unitScale/.78f
             snapshot.forEachIndexed { i,p ->
                 val col=i%cols; val row=i/cols
-                val spacingX=if(cols==1)0f else 2.0f
-                val spacingY=if(rows==1)0f else 1.85f
-                val centerX=(col-(cols-1)/2f)*spacingX+p[3]
-                val centerY=((rows-1)/2f-row)*spacingY+p[4]*.55f
+                val spacingX=if(cols==1)0f else 2.0f*ratio
+                val spacingY=if(rows==1)0f else 1.85f*ratio
+                val centerX=(col-(cols-1)/2f)*spacingX+p[3]*ratio
+                val centerY=((rows-1)/2f-row)*spacingY+p[4]*.55f*ratio
+                Matrix.setIdentityM(shadowModel,0)
+                Matrix.translateM(shadowModel,0,centerX,centerY-unitScale*1.10f,-.82f)
+                Matrix.scaleM(shadowModel,0,unitScale,unitScale,unitScale)
+                draw(shadow!!,shadowModel,floatArrayOf(.035f,.035f,.04f),.8f,false)
                 Matrix.setIdentityM(model,0)
                 Matrix.translateM(model,0,centerX,centerY,0f)
                 Matrix.rotateM(model,0,p[0],1f,0f,0f)
                 Matrix.rotateM(model,0,p[1],0f,1f,0f)
                 Matrix.rotateM(model,0,p[2],0f,0f,1f)
-                Matrix.scaleM(model,0,.78f,.78f,.78f)
-                draw(shadow!!, model, floatArrayOf(.035f,.035f,.04f),.8f, false)
+                Matrix.scaleM(model,0,unitScale,unitScale,unitScale)
                 draw(cube!!,model,floatArrayOf(.91f,.875f,.80f),.48f,true)
                 pipMeshes.forEach { draw(it,model,floatArrayOf(.075f,.067f,.055f),.34f,true) }
             }
@@ -265,8 +270,8 @@ class DiceView(context: Context) : GLSurfaceView(context) {
             val a=ArrayList<Float>(); val seg=48
             for(i in 0 until seg) {
                 val q0=i*2f*PI.toFloat()/seg; val q1=(i+1)*2f*PI.toFloat()/seg
-                fun p(q:Float)=floatArrayOf(cos(q)*1.12f,-1.18f,sin(q)*.34f,0f,1f,0f)
-                addTri(a,floatArrayOf(0f,-1.18f,0f,0f,1f,0f),p(q0),p(q1))
+                fun p(q:Float)=floatArrayOf(cos(q)*1.12f,sin(q)*.34f,0f,0f,0f,1f)
+                addTri(a,floatArrayOf(0f,0f,0f,0f,0f,1f),p(q0),p(q1))
             }
             return Mesh(a.toFloatArray())
         }
