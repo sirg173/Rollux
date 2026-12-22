@@ -103,7 +103,9 @@ class DiceView(context: Context) : GLSurfaceView(context) {
         private var cube: Mesh? = null
         private var pipMeshes = emptyList<Mesh>()
         private var shadow: Mesh? = null
-        private var width=1; private var height=1\n        private var viewWidth=4.4f; private var viewHeight=5.0f\n        private val shadowModel=FloatArray(16)
+        private var width=1; private var height=1
+        private var viewWidth=4.4f; private var viewHeight=5.0f
+        private val shadowModel=FloatArray(16)
         private val projection=FloatArray(16); private val view=FloatArray(16)
         private val model=FloatArray(16); private val vp=FloatArray(16); private val mvp=FloatArray(16)
         private val normalMatrix=FloatArray(16)
