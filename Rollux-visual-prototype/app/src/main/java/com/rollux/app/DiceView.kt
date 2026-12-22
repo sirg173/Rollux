@@ -137,7 +137,10 @@ class DiceView(context: Context) : GLSurfaceView(context) {
         }
         override fun onSurfaceChanged(gl:GL10?,w:Int,h:Int) {
             width=w.coerceAtLeast(1); height=h.coerceAtLeast(1); GLES20.glViewport(0,0,width,height)
-            Matrix.perspectiveM(projection,0,38f,width.toFloat()/height,1f,30f)
+            val aspect=width.toFloat()/height
+            val viewWidth=max(4.4f,4.4f*aspect)
+            val viewHeight=viewWidth/aspect
+            Matrix.orthoM(projection,0,-viewWidth/2f,viewWidth/2f,-viewHeight/2f,viewHeight/2f,1f,30f)
             Matrix.setLookAtM(view,0,0f,0f,8.2f,0f,0f,0f,0f,1f,0f)
             Matrix.multiplyMM(vp,0,projection,0,view,0)
         }
@@ -233,7 +236,7 @@ class DiceView(context: Context) : GLSurfaceView(context) {
                     else->listOf(-.48f to -.55f,.48f to -.55f,-.48f to 0f,.48f to 0f,-.48f to .55f,.48f to .55f)
                 }
                 coords.forEach { (u,v) ->
-                    val center=.77f
+                    val center=1.005f
                     val radius=.205f
                     val rings=8; val seg=28
                     for(r in 0 until rings) for(a in 0 until seg) {
@@ -241,7 +244,7 @@ class DiceView(context: Context) : GLSurfaceView(context) {
                         val q0=a*2f*PI/seg; val q1=(a+1)*2f*PI/seg
                         fun bowl(t:Float,q:Float):FloatArray {
                             val radial=t*radius
-                            val depth=.055f*(1f-t*t)
+                            val depth=.075f*(1f-t*t)
                             val du=radial*cos(q).toFloat(); val dv=radial*sin(q).toFloat()
                             val p=FloatArray(3){k->f.n[k]*(center-depth)+f.u[k]*(u+du)+f.v[k]*(v+dv)}
                             val slope=.11f*t/radius
